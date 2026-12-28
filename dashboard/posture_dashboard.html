@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>坐姿提醒器 即時儀表板</title>
+<style>
+  :root{--bg:#0f1420;--panel:#171e2e;--line:#273147;--text:#e8edf7;--mute:#8a96ad;
+        --ok:#2ecc71;--warn:#f5b301;--bad:#ff4d4f;--pause:#7b8aa3;--blue:#4da3ff;--acc:#9aa7bd}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:"Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  h1{font-size:20px;margin:0 12px 0 0}
+  button{background:#24304a;color:var(--text);border:1px solid #34446a;border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer}
+  button:hover{background:#2d3c5e}
+  button.primary{background:var(--blue);border-color:var(--blue);color:#06101f;font-weight:700}
+  button.rec{background:#5a1c22;border-color:#a33}
+  button:disabled{opacity:.4;cursor:default}
+  #conn{font-size:13px;color:var(--mute)}
+  main{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:16px 20px}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .label{font-size:13px;color:var(--mute);margin-bottom:6px}
+  #state{font-size:34px;font-weight:800;text-align:center;padding:14px;border-radius:12px;background:#22304a;transition:background .2s}
+  .big{font-size:44px;font-weight:800;line-height:1}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+  .stat{background:#1d2539;border-radius:10px;padding:12px}
+  .unit{font-size:15px;color:var(--mute);margin-left:4px;font-weight:400}
+  .row{display:flex;gap:8px;align-items:center;margin:6px 0}
+  .row label{width:110px;font-size:14px;color:var(--mute)}
+  .row input{width:90px;background:#0f1522;color:var(--text);border:1px solid #34446a;border-radius:6px;padding:6px}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  canvas{width:100%;height:230px;display:block;background:#0f1522;border-radius:10px}
+  .legend{display:flex;gap:16px;font-size:13px;color:var(--mute);margin:8px 2px 0}
+  .sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px}
+  #log{height:150px;overflow:auto;font-family:Consolas,monospace;font-size:12.5px;background:#0f1522;border-radius:10px;padding:8px;white-space:pre-wrap}
+  .warn{color:var(--bad)} .evt{color:var(--warn)} .ok{color:var(--ok)}
+  #nosupport{display:none;background:#5a1c22;padding:12px 20px}
+  #scoreBar{height:8px;border-radius:4px;background:#2a344c;margin-top:8px;overflow:hidden}
+  #scoreFill{height:100%;width:100%;background:var(--ok);transition:width .4s}
+  #quietTag{display:none;margin-left:8px;font-size:13px;background:#34446a;border-radius:6px;padding:3px 8px;vertical-align:middle}
+</style>
+</head>
+<body>
+<div id="nosupport">這個瀏覽器不支援 Web Serial。請用電腦版 <b>Chrome</b> 或 <b>Edge</b> 開這個檔案。</div>
+<header>
+  <h1>坐姿提醒器 即時儀表板</h1>
+  <button id="btnConnect" class="primary">連接板子</button>
+  <button id="btnDisconnect" disabled>中斷</button>
+  <button id="btnRec" disabled>開始錄製 CSV</button>
+  <span id="conn">尚未連接（先關掉 CubeIDE 的 Console，COM 埠同時只能一個程式用）</span>
+</header>
+<main>
+  <section>
+    <div class="panel">
+      <div class="label">目前狀態<span id="modeTag" style="margin-left:8px;font-size:13px;background:#2a5d8f;border-radius:6px;padding:3px 8px;vertical-align:middle">—</span><span id="quietTag">安靜模式：只亮燈</span></div>
+      <div id="state">—</div>
+      <div class="grid2">
+        <div class="stat"><div class="label">前傾 Pitch</div><div class="big" id="vPitch">—<span class="unit">°</span></div></div>
+        <div class="stat"><div class="label">側傾 Roll</div><div class="big" id="vRoll">—<span class="unit">°</span></div></div>
+        <div class="stat"><div class="label">今日坐姿分數</div><div class="big" id="vScore">—</div><div id="scoreBar"><div id="scoreFill"></div></div></div>
+        <div class="stat"><div class="label">已連續坐</div><div class="big" id="vSit">—<span class="unit">分</span></div></div>
+        <div class="stat"><div class="label">駝背提醒次數</div><div class="big" id="vAlerts">—</div></div>
+        <div class="stat"><div class="label">久坐提醒</div><div class="big" id="vSitAlert" style="font-size:28px">—</div></div>
+        <div class="stat"><div class="label">起身任務 / 步數</div><div class="big" id="vTask" style="font-size:24px">—</div></div>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <div class="label">參數（按「套用」立刻生效，按「存到板子」斷電也不會不見）</div>
+      <div class="row"><label>前傾門檻 θ (°)</label><input id="pAngle" type="number" min="1" max="90" step="1"></div>
+      <div class="row"><label>側傾門檻 θr (°)</label><input id="pRoll" type="number" min="1" max="90" step="1"></div>
+      <div class="row"><label>持續時間 N (秒)</label><input id="pTime" type="number" min="1" max="600" step="1"></div>
+      <div class="row"><label>久坐提醒 (分鐘)</label><input id="pSit" type="number" min="0" max="180" step="1"></div>
+      <div class="btns">
+        <button id="btnApply" class="primary">套用</button>
+        <button data-cmd="save">存到板子</button>
+        <button data-cmd="zero">坐正校正</button>
+        <button data-cmd="learn">自動學習門檻（10 秒）</button>
+        <button data-cmd="pause">暫停／恢復</button>
+        <button data-cmd="report">統計報告</button>
+        <button data-cmd="reset stats">清除統計</button>
+        <button data-cmd="motor on">測試提醒 開</button>
+        <button data-cmd="motor auto">測試提醒 關</button>
+        <button id="btnQuiet">安靜模式（上課用）</button>
+        <button id="btnModeClass">上課模式</button>
+        <button id="btnModeHome">在家模式</button>
+      </div>
+    </div>
+  </section>
+  <section>
+    <div class="panel">
+      <div class="label">前傾角度（最近 30 秒）</div>
+      <canvas id="cPitch"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--blue)"></span>陀螺儀融合後（板子實際用的）</span>
+        <span><span class="sw" style="background:var(--acc)"></span>只用加速度計（沒濾波）</span>
+        <span><span class="sw" style="background:var(--bad)"></span>門檻 θ</span>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <div class="label">側傾角度（最近 30 秒）</div>
+      <canvas id="cRoll"></canvas>
+      <div class="legend"><span><span class="sw" style="background:#c18cff"></span>Roll</span><span><span class="sw" style="background:var(--bad)"></span>± 門檻 θr</span></div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <div class="label">事件紀錄</div>
+      <div id="log"></div>
+      <div class="row" style="margin-top:8px">
+        <input id="cmdIn" placeholder="直接打指令，例如 help" style="flex:1;width:auto;background:#0f1522;color:var(--text);border:1px solid #34446a;border-radius:6px;padding:8px">
+        <button id="btnSend">送出</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const STATES=["正常","計時中","提醒！坐正","暫停"];
+const COLORS=["var(--ok)","var(--warn)","var(--bad)","var(--pause)"];
+const WIN_MS=30000;
+let port=null, reader=null, writer=null, keepReading=false;
+let pts=[];               // {t, p, r, a}
+let last=null, paramsFilled=false, lastAng=null, lastRl=null;
+let recording=false, recRows=[];
+const pad2=n=>String(n).padStart(2,"0");
+function clockCmd(){ const d=new Date(); return "clock "+d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-"+pad2(d.getDate())+" "+pad2(d.getHours())+":"+pad2(d.getMinutes())+":"+pad2(d.getSeconds()); }
+const $=id=>document.getElementById(id);
+
+if(!("serial" in navigator)){ $("nosupport").style.display="block"; $("btnConnect").disabled=true; }
+
+function log(text){
+  const el=$("log"), d=document.createElement("div");
+  if(/^WARN|^ERR/.test(text)) d.className="warn"; else if(/^EVT/.test(text)) d.className="evt"; else if(/^OK/.test(text)) d.className="ok";
+  d.textContent=new Date().toLocaleTimeString()+"  "+text; el.appendChild(d);
+  while(el.childNodes.length>300) el.removeChild(el.firstChild);
+  el.scrollTop=el.scrollHeight;
+  if(recording) recRows.push(["event",new Date().toISOString(),'"'+text.replace(/"/g,"'")+'"'].join(","));
+}
+
+async function send(cmd){
+  if(!writer) return;
+  await writer.write(new TextEncoder().encode(cmd+"\r\n"));
+  log("> "+cmd);
+}
+
+$("btnConnect").onclick=async()=>{
+  try{
+    port=await navigator.serial.requestPort();
+    await port.open({baudRate:115200});
+    writer=port.writable.getWriter();
+    $("conn").textContent="已連接"; $("btnConnect").disabled=true; $("btnDisconnect").disabled=false; $("btnRec").disabled=false;
+    keepReading=true; readLoop();
+    setTimeout(async()=>{ await send(clockCmd()); await send("dash on"); },300);
+  }catch(e){ $("conn").textContent="連接失敗："+e.message; }
+};
+$("btnDisconnect").onclick=async()=>{
+  keepReading=false;
+  try{ await send("dash off"); }catch(e){}
+  try{ await reader.cancel(); }catch(e){}
+  try{ writer.releaseLock(); }catch(e){}
+  try{ await port.close(); }catch(e){}
+  writer=null; $("conn").textContent="已中斷"; $("btnConnect").disabled=false; $("btnDisconnect").disabled=true;
+};
+
+async function readLoop(){
+  const dec=new TextDecoder(); let buf="";
+  while(port.readable && keepReading){
+    reader=port.readable.getReader();
+    try{
+      while(true){
+        const {value,done}=await reader.read(); if(done) break;
+        buf+=dec.decode(value);
+        let i; while((i=buf.indexOf("\n"))>=0){ handleLine(buf.slice(0,i).trim()); buf=buf.slice(i+1); }
+      }
+    }catch(e){ log("ERR 讀取中斷："+e.message); }
+    finally{ reader.releaseLock(); }
+  }
+}
+
+function handleLine(s){
+  if(!s) return;
+  if(s.startsWith("D,")){
+    const f=s.split(",").map(Number);
+    // D,t,pitch*10,roll*10,acc*10,state,score,sit_s,alerts,sit_alert,angle*10,roll*10,time,sit_min
+    last={t:f[1],p:f[2]/10,r:f[3]/10,a:f[4]/10,st:f[5],score:f[6],sit:f[7],alerts:f[8],sa:f[9],ang:f[10]/10,rl:f[11]/10,tm:f[12],sm:f[13],learn:f[14]||0,lv:f[15]||0,q:f[16]||0,
+          mode:f[17]||0,away:f[18]||0,ts:f[19]||0,tw:f[20]||0,tt:f[21]||0,tn:f[22]||0,hd:f[23]||0,hr:(f[24]||0)/10,nk:f[25]||0,hs:f[26]||0,steps:f[27]||0};
+    pts.push({t:last.t,p:last.p,r:last.r,a:last.a});
+    while(pts.length && last.t-pts[0].t>WIN_MS) pts.shift();
+    if(pts.length>1 && pts[pts.length-2].t>last.t) pts=[pts[pts.length-1]]; // board was reset
+    updateView();
+    if(recording) recRows.push(["data",new Date().toISOString(),last.t,last.p,last.r,last.a,STATES[last.st],last.score,last.sit,last.alerts,last.sa,
+      last.mode===1?"class":(last.mode===2?"home":""),last.away,last.ts,last.tt,last.hd,last.hr,last.hs,last.steps].join(","));
+    return;
+  }
+  log(s);
+}
+
+function updateView(){
+  const L=last;
+  if(L.learn>0){
+    $("state").textContent="學習你的坐姿中 "+Math.floor(L.learn/60)+":"+String(L.learn%60).padStart(2,"0");
+    $("state").style.background="var(--blue)";
+  }else{
+    $("state").textContent= L.sa && L.st!==2 ? "久坐了！起身任務：走 "+L.ts+"/"+L.tw+" 步、轉腰 "+L.tt+"/"+L.tn+" 次" : (L.st===2 ? (L.mode===1?"提醒！坐正（上課輕聲）":"提醒！坐正（等級 "+L.lv+"）") : STATES[L.st]);
+    $("state").style.background= L.sa && L.st!==2 ? "var(--warn)" : COLORS[L.st];
+  }
+  if(lastAng!==L.ang||lastRl!==L.rl){ $("pAngle").value=L.ang; $("pRoll").value=L.rl; lastAng=L.ang; lastRl=L.rl; }
+  $("state").style.color= (L.st===0||L.st===3) && !L.sa ? "#06101f" : "#06101f";
+  $("quietTag").style.display=L.q?"inline-block":"none";
+  $("modeTag").textContent=L.mode===1?"上課模式":(L.mode===2?"在家模式":"—");
+  $("vTask").textContent=L.sa?("走 "+L.ts+"/"+L.tw+"・轉 "+L.tt+"/"+L.tn):("共 "+L.steps+" 步");
+  $("btnQuiet").textContent=L.q?"關閉安靜模式":"安靜模式（上課用）";
+  $("vPitch").innerHTML=L.p.toFixed(1)+'<span class="unit">°</span>';
+  $("vRoll").innerHTML=L.r.toFixed(1)+'<span class="unit">°</span>';
+  $("vScore").textContent=L.score;
+  $("scoreFill").style.width=L.score+"%";
+  $("scoreFill").style.background=L.score>=80?"var(--ok)":L.score>=60?"var(--warn)":"var(--bad)";
+  $("vSit").innerHTML=Math.floor(L.sit/60)+':'+String(L.sit%60).padStart(2,'0')+'<span class="unit">分:秒</span>';
+  $("vAlerts").textContent=L.alerts;
+  $("vSitAlert").textContent= L.mode===1 ? "上課不提醒" : L.sm===0 ? "關閉" : (L.sa ? "提醒中！" : "每 "+L.sm+" 分");
+  if(!paramsFilled){ $("pAngle").value=L.ang; $("pRoll").value=L.rl; $("pTime").value=L.tm; $("pSit").value=L.sm; paramsFilled=true; }
+}
+
+$("btnApply").onclick=async()=>{
+  await send("set angle "+$("pAngle").value);
+  await send("set roll "+$("pRoll").value);
+  await send("set time "+$("pTime").value);
+  await send("set sit "+$("pSit").value);
+};
+$("btnQuiet").onclick=()=>send(last&&last.q?"quiet off":"quiet on");
+$("btnModeClass").onclick=()=>send("mode class");
+$("btnModeHome").onclick=()=>send("mode home");
+document.querySelectorAll("button[data-cmd]").forEach(b=>b.onclick=()=>send(b.dataset.cmd));
+$("btnSend").onclick=()=>{ const v=$("cmdIn").value.trim(); if(v){ send(v); $("cmdIn").value=""; } };
+$("cmdIn").addEventListener("keydown",e=>{ if(e.key==="Enter") $("btnSend").click(); });
+
+$("btnRec").onclick=()=>{
+  if(!recording){
+    recording=true; recRows=["type,pc_time,board_ms,pitch,roll,acc_pitch,state,score,sit_s,alerts,sit_alert,mode,away,task_steps,task_twists,head_down,head_rel,head_today_s,steps_total"];
+    $("btnRec").textContent="停止並下載 CSV"; $("btnRec").classList.add("rec");
+  }else{
+    recording=false; $("btnRec").textContent="開始錄製 CSV"; $("btnRec").classList.remove("rec");
+    const blob=new Blob(["﻿"+recRows.join("\n")],{type:"text/csv"});
+    const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+    a.download="posture_log_"+new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")+".csv"; a.click();
+  }
+};
+
+function draw(canvas, series, lines, range){
+  const dpr=window.devicePixelRatio||1, w=canvas.clientWidth, h=canvas.clientHeight;
+  if(canvas.width!==w*dpr){ canvas.width=w*dpr; canvas.height=h*dpr; }
+  const g=canvas.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  const padL=38, padR=8, padT=8, padB=18;
+  const [lo,hi]=range; const y=v=>padT+(hi-v)/(hi-lo)*(h-padT-padB);
+  const tEnd= pts.length? pts[pts.length-1].t : 0, x=t=>padL+(1-(tEnd-t)/WIN_MS)*(w-padL-padR);
+  g.font="11px sans-serif"; g.fillStyle="#6f7b93"; g.strokeStyle="#222c40"; g.lineWidth=1;
+  for(let v=Math.ceil(lo/10)*10; v<=hi; v+=10){ g.beginPath(); g.moveTo(padL,y(v)); g.lineTo(w-padR,y(v)); g.stroke(); g.fillText(v+"°",4,y(v)+4); }
+  for(let s=0;s<=30;s+=10){ g.fillText("-"+(30-s)+"s",x(tEnd-WIN_MS+s*1000)-10,h-4); }
+  lines.forEach(([v,c])=>{ g.strokeStyle=c; g.setLineDash([6,5]); g.lineWidth=1.5; g.beginPath(); g.moveTo(padL,y(v)); g.lineTo(w-padR,y(v)); g.stroke(); g.setLineDash([]); });
+  series.forEach(([key,c,wd])=>{
+    g.strokeStyle=c; g.lineWidth=wd; g.beginPath();
+    pts.forEach((p,i)=>{ const yy=y(Math.max(lo,Math.min(hi,p[key]))); i?g.lineTo(x(p.t),yy):g.moveTo(x(p.t),yy); });
+    g.stroke();
+  });
+}
+function frame(){
+  const ang= last? last.ang:15, rl= last? last.rl:15;
+  draw($("cPitch"), [["a","#9aa7bd",1],["p","#4da3ff",2.5]], [[ang,"#ff4d4f"]], [-20,60]);
+  draw($("cRoll"), [["r","#c18cff",2.5]], [[rl,"#ff4d4f"],[-rl,"#ff4d4f"]], [-40,40]);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
